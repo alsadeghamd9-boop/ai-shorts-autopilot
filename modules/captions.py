@@ -397,13 +397,27 @@ def _rgb_from_ass(ass_color: str) -> tuple:
         return 255, 215, 0
 
 
+def _pillow_has_raqm() -> bool:
+    """True when Pillow's FreeType has libraqm (does bidi + shaping itself).
+
+    GitHub's ubuntu runners ship Pillow wheels WITH raqm; local/Windows builds
+    often do not. Pre-shaping a string for raqm reorders it a second time and
+    the captions come out reversed, so the two paths must stay separate.
+    """
+    try:
+        from PIL import features
+        return bool(features.check("raqm"))
+    except Exception:
+        return False
+
+
 def _visual_word(word: str) -> str:
     """Normalise + shape one Arabic word into visual-order presentation forms
-    (works with fonts that ship full presentation forms, e.g. Amiri)."""
+    (only for Pillow builds WITHOUT libraqm; raqm takes logical text + rtl)."""
     shown = _display_word(word)
     if not shown.strip():
         return ""
-    if not has_arabic(shown):
+    if not has_arabic(shown) or _pillow_has_raqm():
         return shown
     try:
         import arabic_reshaper
@@ -443,24 +457,27 @@ def _transcribe_words(audio_path: str, scene_text: str, language: str):
 
 
 def _draw_phrase_png(path: str, visual_words: list, colors: list, font, stroke: int,
-                     center_y: int, width: int = 1080, height: int = 1920):
+                     center_y: int, width: int = 1080, height: int = 1920,
+                     rtl: bool = False):
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    space = font.getlength(" ") or font.size * 0.25
-    widths = [font.getlength(w) if w else 0 for w in visual_words]
+    kw = {"direction": "rtl", "language": "ar"} if rtl else {}
+    space = font.getlength(" ", **kw) or font.size * 0.25
+    widths = [font.getlength(w, **kw) if w else 0 for w in visual_words]
     total = sum(widths) + space * max(len(visual_words) - 1, 0)
     # shrink font if the line is too wide for the safe area
     while total > width - 90 and font.size > 40:
         font = font.font_variant(size=int(font.size * 0.92))
-        space = font.getlength(" ") or font.size * 0.25
-        widths = [font.getlength(w) if w else 0 for w in visual_words]
+        space = font.getlength(" ", **kw) or font.size * 0.25
+        widths = [font.getlength(w, **kw) if w else 0 for w in visual_words]
         total = sum(widths) + space * max(len(visual_words) - 1, 0)
     x = (width - total) / 2.0
     for w, wd, col in zip(visual_words, widths, colors):
         if w:
             d.text((x, center_y), w, font=font, fill=tuple(col) + (255,),
-                   anchor="ls", stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
+                   anchor="ls", stroke_width=stroke, stroke_fill=(0, 0, 0, 255),
+                   **kw)
         x += wd + space
     img.save(path, optimize=True)
 
@@ -491,6 +508,9 @@ def generate_arabic_caption_events(
     hook_font = ImageFont.truetype(hook_font_path, int(hook_font_size))
     accent = _rgb_from_ass(accent_color)
     white = (255, 255, 255)
+    # raqm (GitHub runner): words are logical text + direction="rtl".
+    # no raqm (local builds): words are pre-shaped into visual order (LTR draw).
+    rtl = _pillow_has_raqm()
 
     timed_words, display_words = _transcribe_words(audio_path, scene_text, language)
 
@@ -504,7 +524,7 @@ def generate_arabic_caption_events(
         if not vis:
             vis = hook_text.strip()
         png = str(out / f"{prefix}_hook.png")
-        _draw_phrase_png(png, [vis], [accent], hook_font, stroke=8, center_y=250)
+        _draw_phrase_png(png, [vis], [accent], hook_font, stroke=8, center_y=250, rtl=rtl)
         events.append({"png": png, "start": 0.05, "end": 2.2})
 
     # Karaoke: 2 Arabic words per screen, active word in the accent colour
@@ -525,7 +545,7 @@ def generate_arabic_caption_events(
             vis_pos = len(chunk) - 1 - chunk.index(k)
             colors = [accent if j == vis_pos else white for j in range(len(words_visual))]
             png = str(out / f"{prefix}_cap_{ev_idx:03d}.png")
-            _draw_phrase_png(png, words_visual, colors, cap_font, stroke=6, center_y=1270)
+            _draw_phrase_png(png, words_visual, colors, cap_font, stroke=6, center_y=1270, rtl=rtl)
             events.append({"png": png, "start": round(start, 3), "end": round(end, 3)})
             ev_idx += 1
         i += CHUNK
