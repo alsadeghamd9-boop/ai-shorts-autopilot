@@ -28,7 +28,7 @@ def get_channel_config(channel_name: str, config_path: str = "config.yaml"):
             return ch, config
     return None, config
 
-async def run_generation_for_channel(channel_name: str):
+async def run_generation_for_channel(channel_name: str, topic_override: str = None):
     ch, config = get_channel_config(channel_name)
     if not ch:
         return None
@@ -40,18 +40,39 @@ async def run_generation_for_channel(channel_name: str):
         sa_file=config.get("google_sa_file", ""),
     )
     
-    while True:
-        topic_row = topics_manager.get_next_pending(sheet_name=ch["sheet"])
-        if not topic_row:
-            logger.warning(f"No pending topics for {channel_name}")
-            return None
-            
-        if db.is_job_completed(topic_row.topic):
-            logger.info(f"Topic '{topic_row.topic}' is marked completed in DB, skipping in scheduler...")
-            topics_manager.mark_done(topic_row.topic, sheet_name=ch["sheet"])
-            continue
-            
-        break
+    if topic_override and str(topic_override).strip():
+        # Free-text topic (from the web page): skip topics.xlsx completely.
+        # Keep the channel's series name so the script style stays consistent.
+        series_name = str(ch.get("series_name", "")).strip()
+        if not series_name:
+            try:
+                pending = topics_manager.get_pending_topics(sheet_name=ch["sheet"])
+                if pending:
+                    series_name = pending[0].series_name
+            except Exception:
+                pass
+        topic_row = TopicRow(
+            number=0,
+            topic=str(topic_override).strip(),
+            series_name=series_name or channel_name,
+            episode_no=0,
+            priority="",
+            status="pending",
+        )
+        logger.info(f"Custom topic from request: {topic_row.topic[:80]}")
+    else:
+        while True:
+            topic_row = topics_manager.get_next_pending(sheet_name=ch["sheet"])
+            if not topic_row:
+                logger.warning(f"No pending topics for {channel_name}")
+                return None
+                
+            if db.is_job_completed(topic_row.topic):
+                logger.info(f"Topic '{topic_row.topic}' is marked completed in DB, skipping in scheduler...")
+                topics_manager.mark_done(topic_row.topic, sheet_name=ch["sheet"])
+                continue
+                
+            break
 
     # Apply overrides
     if "voice" in ch:

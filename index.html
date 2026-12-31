@@ -1,6 +1,15 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
+<!-- ============================================================
+     إعدادات الـWorker — عدّل هنا فقط بعد نشر الـWorker
+     WORKER_URL : رابط الـWorker (بدون / في الآخر)
+     WORKER_KEY : قيمة ACCESS_KEY (نفس مفتاح الصور)
+     ============================================================ -->
+<script>
+  const WORKER_URL = "https://shorts-factory.alsadeghamd9.workers.dev";
+  const WORKER_KEY = ""; // ← ضع ACCESS_KEY هنا
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>مصنع الفيديوهات — من موضوع واحد إلى فيديو كامل</title>
@@ -182,6 +191,31 @@
   .btn:hover{transform:translateY(-1px);box-shadow:0 10px 24px rgba(40,30,20,.1)}
   .btn.dark{background:#141414;color:#fff;border-color:#141414}
 
+  /* make-video box */
+  .maker{max-width:820px;margin:0 auto;background:var(--panel);border:1px solid var(--border);border-radius:24px;padding:26px 24px;box-shadow:0 10px 30px rgba(40,30,20,.06)}
+  .maker label{display:block;font-size:14px;font-weight:700;margin-bottom:8px}
+  .maker textarea,.maker input{width:100%;border:1px solid var(--border);background:var(--soft);border-radius:14px;padding:14px 16px;font:inherit;font-size:15px;color:var(--text);outline:none;transition:border-color .15s}
+  .maker textarea{resize:vertical;min-height:96px;line-height:1.7}
+  .maker textarea:focus,.maker input:focus{border-color:var(--accent);background:#fff}
+  .maker .row{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:12px;align-items:stretch}
+  .maker button{height:52px;padding:0 28px;border-radius:999px;border:1px solid #141414;background:#141414;color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:9px;transition:.15s;white-space:nowrap}
+  .maker button:hover:not(:disabled){background:#2a2a2a;transform:translateY(-1px)}
+  .maker button:disabled{opacity:.55;cursor:not-allowed}
+  .maker .hint{margin:12px 0 0;color:var(--muted);font-size:13px}
+  .maker .result{margin-top:16px;border:1px solid var(--border);border-radius:16px;background:var(--soft);padding:16px;display:none}
+  .maker .result.show{display:block}
+  .maker .status-line{display:flex;align-items:center;gap:10px;font-size:14.5px;font-weight:600;flex-wrap:wrap}
+  .maker .spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--border);border-top-color:var(--accent);animation:spin 1s linear infinite;flex:none}
+  .maker .spin.hide{display:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .maker .meta{margin-top:8px;font-size:13px;color:var(--muted);word-break:break-all}
+  .maker .meta a{color:var(--cool);font-weight:600;text-decoration:underline}
+  .maker .err{color:#b42318}
+  .maker .ok{color:#007a45}
+  .maker video{width:100%;max-height:520px;border-radius:14px;margin-top:12px;background:#000;display:block}
+  .maker .dl{display:inline-flex;align-items:center;gap:8px;margin-top:12px;height:44px;padding:0 20px;border-radius:999px;border:1px solid #141414;font-weight:700;font-size:14px;background:#141414;color:#fff}
+  .maker .dl:hover{background:#2a2a2a}
+
   footer{margin-top:80px;border-top:1px solid var(--border);padding:28px 0 40px;color:var(--muted);font-size:13.5px}
   footer .fin{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 
@@ -190,6 +224,7 @@
   }
   @media (max-width:680px){
     .cards,.grid,.steps{grid-template-columns:1fr}
+    .maker .row{grid-template-columns:1fr}
     .hero{padding:120px 0 0}
     .preview{aspect-ratio:auto;padding:28px 0}
     .nav{padding:0 10px 0 16px}
@@ -263,6 +298,35 @@
     </div>
   </div>
 </header>
+
+<section id="make">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">جرّب الآن</span>
+      <h2>اكتب موضوعك، وخُد الفيديو.</h2>
+    </div>
+    <div class="maker">
+      <label for="topicInput">موضوع الفيديو</label>
+      <textarea id="topicInput" placeholder="مثال: مملكة كوش القديمة وأهرامات مروي"></textarea>
+      <div class="row">
+        <input id="channelInput" type="text" value="Sudan Stories" aria-label="القناة" title="القناة">
+        <button id="makeBtn" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4.5l14 7.5-14 7.5v-15z"/></svg>
+          <span id="makeBtnText">اصنع الفيديو</span>
+        </button>
+      </div>
+      <p class="hint">الفيديو يظهر هنا بعد ما يخلص التحضير (عادة 5–15 دقيقة). بدون نشر على أي حساب.</p>
+      <div id="resultBox" class="result">
+        <div class="status-line">
+          <span id="spinner" class="spin hide"></span>
+          <span id="statusText"></span>
+        </div>
+        <div id="metaText" class="meta"></div>
+        <div id="videoBox"></div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <div class="preview-wrap">
   <div class="wrap">
@@ -354,6 +418,145 @@
     <span>مفتوح المصدر · مجاني بالكامل · يعمل على GitHub Actions</span>
   </div>
 </footer>
+
+<script>
+(function () {
+  const topicEl = document.getElementById("topicInput");
+  const channelEl = document.getElementById("channelInput");
+  const btn = document.getElementById("makeBtn");
+  const btnText = document.getElementById("makeBtnText");
+  const box = document.getElementById("resultBox");
+  const statusText = document.getElementById("statusText");
+  const spinner = document.getElementById("spinner");
+  const metaText = document.getElementById("metaText");
+  const videoBox = document.getElementById("videoBox");
+
+  const POLL_MS = 10000;       // check every 10 seconds
+  const MAX_POLLS = 420;       // give up after ~70 minutes
+  let timer = null;
+  let polls = 0;
+  let currentRun = null;
+
+  function api(path, params) {
+    const u = new URL(WORKER_URL.replace(/\/+$/, "") + path);
+    Object.keys(params || {}).forEach((k) => u.searchParams.set(k, params[k]));
+    if (WORKER_KEY) u.searchParams.set("key", WORKER_KEY);
+    return u.toString();
+  }
+
+  function show(status, metaHtml, isError) {
+    box.classList.add("show");
+    statusText.textContent = status;
+    statusText.className = isError ? "err" : "";
+    metaText.innerHTML = metaHtml || "";
+  }
+
+  function stopSpinner() { spinner.classList.add("hide"); }
+  function startSpinner() { spinner.classList.remove("hide"); }
+
+  async function readJson(resp) {
+    let data = null;
+    try { data = await resp.json(); } catch (e) {}
+    if (!resp.ok) {
+      const msg = (data && (data.error || data.message)) || ("خطأ " + resp.status);
+      throw new Error(msg);
+    }
+    return data || {};
+  }
+
+  function runLink(runId, htmlUrl) {
+    const link = htmlUrl || ("https://github.com/alsadeghamd9-boop/ai-shorts-autopilot/actions/runs/" + runId);
+    return 'رابط التشغيل: <a href="' + link + '" target="_blank" rel="noopener">' + link + '</a>';
+  }
+
+  async function pollStatus() {
+    if (!currentRun) return;
+    polls++;
+    if (polls > MAX_POLLS) {
+      stopSpinner();
+      show("استغرق التحضير وقت طويل. افتح رابط التشغيل وشوف الحالة.", runLink(currentRun.run_id, currentRun.html_url), true);
+      return;
+    }
+    try {
+      const resp = await fetch(api("/status", { run_id: currentRun.run_id }), { cache: "no-store" });
+      const st = await readJson(resp);
+      const link = runLink(currentRun.run_id, st.html_url || currentRun.html_url);
+      if (st.done) {
+        stopSpinner();
+        if (st.success) {
+          show("الفيديو جاهز ✅", link + "<br>تحميل الفيديو من الأسفل.", false);
+          const src = api("/video", { run_id: currentRun.run_id });
+          const dl = api("/video", { run_id: currentRun.run_id, download: "1" });
+          videoBox.innerHTML =
+            '<video controls playsinline preload="metadata" src="' + src + '"></video>' +
+            '<a class="dl" href="' + dl + '" download="فيديو.mp4">⬇ تنزيل الفيديو</a>';
+        } else {
+          show("ما قدر يصنع الفيديو ❌ (" + (st.conclusion || "فشل") + ")", link + "<br>افتح رابط التشغيل وشوف السجل.", true);
+        }
+        currentRun = null;
+        btn.disabled = false;
+        btnText.textContent = "اصنع الفيديو";
+        return;
+      }
+      const label = st.status === "queued" ? "في الانتظار..." : "جاري التحضير...";
+      show(label, link + "<br>الحالة: " + (st.status || "") + " — تحديث تلقائي كل 10 ثواني.", false);
+      timer = setTimeout(pollStatus, POLL_MS);
+    } catch (e) {
+      // Network hiccup — keep trying a few times before failing.
+      if (polls < MAX_POLLS) {
+        timer = setTimeout(pollStatus, POLL_MS);
+      } else {
+        stopSpinner();
+        show("تعذر قراءة حالة التشغيل: " + e.message, runLink(currentRun.run_id, currentRun.html_url), true);
+        btn.disabled = false;
+        btnText.textContent = "اصنع الفيديو";
+      }
+    }
+  }
+
+  btn.addEventListener("click", async function () {
+    if (timer) { clearTimeout(timer); timer = null; }
+    currentRun = null;
+    polls = 0;
+    videoBox.innerHTML = "";
+
+    const topic = topicEl.value.trim();
+    const channel = channelEl.value.trim() || "Sudan Stories";
+    if (!WORKER_URL) {
+      show("إعدادات الـWorker ناقصة: ضع WORKER_URL في أول ملف index.html.", "", true);
+      return;
+    }
+    if (!topic) {
+      show("اكتب الموضوع أولاً.", "", true);
+      topicEl.focus();
+      return;
+    }
+
+    btn.disabled = true;
+    btnText.textContent = "جاري الإرسال...";
+    startSpinner();
+    show("جاري إرسال الموضوع...", "", false);
+
+    try {
+      const resp = await fetch(api("/generate"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ topic: topic, channel: channel }),
+      });
+      const data = await readJson(resp);
+      currentRun = { run_id: data.run_id, html_url: data.html_url };
+      btnText.textContent = "جاري التحضير...";
+      show("جاري التحضير...", runLink(data.run_id, data.html_url) + "<br>الحالة: queued — تحديث تلقائي كل 10 ثواني.", false);
+      timer = setTimeout(pollStatus, 3000);
+    } catch (e) {
+      stopSpinner();
+      show("تعذر بدء التشغيل: " + e.message, "تأكد من WORKER_URL و WORKER_KEY في أول الملف، ومن إن الـWorker فيه سر GH_PAT.", true);
+      btn.disabled = false;
+      btnText.textContent = "اصنع الفيديو";
+    }
+  });
+})();
+</script>
 
 </body>
 </html>

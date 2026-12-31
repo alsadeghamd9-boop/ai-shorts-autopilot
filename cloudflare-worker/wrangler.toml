@@ -1,9 +1,18 @@
-name = "ai-image-worker"
+name = "shorts-factory"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
 [ai]
 binding = "AI"
+
+[vars]
+# GitHub repo that holds the workflow (owner/name). No secrets here.
+GITHUB_REPO = "alsadeghamd9-boop/ai-shorts-autopilot"
+GITHUB_REF = "main"
+
+# Secrets (set with `wrangler secret put <NAME>`, never put in this file):
+#   ACCESS_KEY   — shared key for ?key=...
+#   GH_PAT       — GitHub token with repo + actions (dispatch/read) access
 
 # Optional: pick another Workers AI image model
 # [vars]

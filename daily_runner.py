@@ -68,7 +68,7 @@ def get_daily_order(channels: list) -> list:
 
 # ── Per-channel processing ─────────────────────────────────────────────────────
 
-async def process_one_channel(ch: dict, no_upload: bool = False) -> dict:
+async def process_one_channel(ch: dict, no_upload: bool = False, topic_override: str = None) -> dict:
     """
     Generate one video for this channel, then upload to YouTube and Meta.
     Returns a result dict with success/failure info.
@@ -94,7 +94,7 @@ async def process_one_channel(ch: dict, no_upload: bool = False) -> dict:
     video_path = None
     for attempt in range(1, gen_attempts + 1):
         try:
-            video_path = await run_generation_for_channel(name)
+            video_path = await run_generation_for_channel(name, topic_override=topic_override)
             break
         except Exception as e:
             msg = str(e).lower()
@@ -352,7 +352,8 @@ def _restore_topics_snapshot(topics_path: Path, snapshot: bytes | None):
 # ── Main daily run ─────────────────────────────────────────────────────────────
 
 def run_daily(single_channel: str = None, skip_channels: list = None,
-              no_upload: bool = False, keep_output: bool = False):
+              no_upload: bool = False, keep_output: bool = False,
+              topic: str = None):
     _, config = get_channel_config("")   # load full config
     all_channels = config.get("channels", [])
     today = date.today().strftime("%d %B %Y")
@@ -371,6 +372,11 @@ def run_daily(single_channel: str = None, skip_channels: list = None,
         log_free("after pre-run cleanup", output_root)
     else:
         logger.info("Output cleanup disabled (--no-upload / --keep-output)")
+
+    topic = (topic or "").strip() or None
+    if topic and not single_channel:
+        logger.error("--topic needs --channel (a custom topic runs on ONE channel)")
+        return 1
 
     if single_channel:
         # Single-channel mode (for testing)
@@ -406,7 +412,7 @@ def run_daily(single_channel: str = None, skip_channels: list = None,
             log_free(f"after low-disk purge ({name})", output_root)
 
         try:
-            result = asyncio.run(process_one_channel(ch, no_upload=no_upload))
+            result = asyncio.run(process_one_channel(ch, no_upload=no_upload, topic_override=topic))
         except Exception as e:
             result = {
                 "channel": name,
@@ -501,7 +507,14 @@ if __name__ == "__main__":
         action="store_true",
         help="Keep rendered videos on disk instead of purging them after each channel",
     )
+    parser.add_argument(
+        "--topic",
+        type=str,
+        default="",
+        help="Free-text topic for this run (replaces the next pending row in topics.xlsx; needs --channel)",
+    )
     args = parser.parse_args()
     skip = [s.strip() for s in args.skip.split(",") if s.strip()]
     sys.exit(run_daily(single_channel=args.channel, skip_channels=skip,
-                       no_upload=args.no_upload, keep_output=args.keep_output))
+                       no_upload=args.no_upload, keep_output=args.keep_output,
+                       topic=args.topic))

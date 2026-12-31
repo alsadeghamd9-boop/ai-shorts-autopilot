@@ -24,6 +24,11 @@ on:
         required: false
         default: false
         type: boolean
+      topic:
+        description: 'Free-text topic for this run (optional). Replaces topics.xlsx; needs channel.'
+        required: false
+        default: ''
+        type: string
 
   # Optional fallback: GitHub's own scheduler (can be delayed 10-60 min under load).
   # Uncomment if you don't want to use cron-job.org.
@@ -246,10 +251,18 @@ jobs:
           IN_CHANNEL:   ${{ github.event.inputs.channel }}
           IN_SKIP:      ${{ github.event.inputs.skip_channels }}
           IN_NO_UPLOAD: ${{ github.event.inputs.no_upload }}
+          IN_TOPIC:     ${{ github.event.inputs.topic }}
         run: |
           args=()
           [ "$IN_NO_UPLOAD" = "true" ] && args+=(--no-upload)
-          if [ -n "$IN_CHANNEL" ]; then
+          if [ -n "$IN_TOPIC" ]; then
+            if [ -z "$IN_CHANNEL" ]; then
+              echo "::error::The topic input needs the channel input (one channel per custom topic)."
+              exit 1
+            fi
+            echo "Custom topic on channel: $IN_CHANNEL"
+            python daily_runner.py --channel "$IN_CHANNEL" --topic "$IN_TOPIC" "${args[@]}"
+          elif [ -n "$IN_CHANNEL" ]; then
             echo "Single channel: $IN_CHANNEL"
             python daily_runner.py --channel "$IN_CHANNEL" "${args[@]}"
           elif [ -n "$IN_SKIP" ]; then
