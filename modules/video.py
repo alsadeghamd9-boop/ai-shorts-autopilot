@@ -214,6 +214,7 @@ async def render_motion_video(
     flash_in: bool = False,
     finish: bool = False,
     overlay_path: str = "",
+    caption_manifest: str = "",
 ):
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     ass_escaped = _escape_filter_path(ass_path)
@@ -252,7 +253,47 @@ async def render_motion_video(
         "-t", f"{duration:.3f}",
         "-i", image_path,
     ]
-    if overlay_path and Path(overlay_path).is_file():
+
+    # Caption events rendered by us as transparent PNGs (Arabic path): each PNG
+    # is a single-frame input held by overlay eof_action=repeat and shown only
+    # inside its [start, end] window.
+    caption_events = []
+    if caption_manifest and Path(caption_manifest).is_file():
+        import json as _json
+        try:
+            caption_events = [
+                e for e in _json.loads(Path(caption_manifest).read_text(encoding="utf-8"))
+                if e.get("png") and Path(e["png"]).is_file()
+            ]
+        except Exception as e:
+            logger.warning(f"caption manifest unreadable ({e}) — rendering without captions")
+            caption_events = []
+
+    if caption_events:
+        fc_parts = [f"[0:v]{vf}null[base0]"]
+        cur = "base0"
+        idx = 1
+        if overlay_path and Path(overlay_path).is_file():
+            cmd += ["-c:v", "libvpx-vp9", "-itsoffset", "0.15", "-i", overlay_path]
+            fc_parts.append(
+                f"[{cur}][{idx}:v]overlay=0:0:eof_action=pass:format=auto[mg]"
+            )
+            cur = "mg"
+            idx += 1
+        for n, ev in enumerate(caption_events):
+            cmd += ["-i", str(ev["png"])]
+            s = max(0.0, float(ev.get("start", 0.0)))
+            e = max(s + 0.05, float(ev.get("end", s + 0.2)))
+            out_lbl = f"cap{n}"
+            fc_parts.append(
+                f"[{cur}][{idx}:v]overlay=0:0:eof_action=repeat:format=auto:"
+                f"enable='between(t,{s:.3f},{e:.3f})'[{out_lbl}]"
+            )
+            cur = out_lbl
+            idx += 1
+        fc_parts.append(f"[{cur}]format=yuv420p[vout]")
+        cmd += ["-filter_complex", ";".join(fc_parts), "-map", "[vout]"]
+    elif overlay_path and Path(overlay_path).is_file():
         # Motion-graphic card (transparent VP9): the libvpx decoder keeps its
         # alpha; it lands after the cut and sits under the captions.
         cmd += ["-c:v", "libvpx-vp9", "-itsoffset", "0.15", "-i", overlay_path,

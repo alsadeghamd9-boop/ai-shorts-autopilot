@@ -4,10 +4,12 @@ from pathlib import Path
 
 
 def safe_title(title: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9_ ]", "", title).strip()
+    # Keep Arabic letters as well (otherwise every Arabic title collapses to
+    # "Untitled_Project" and concurrent jobs collide in one folder).
+    cleaned = re.sub(r"[^\w\u0600-\u06FF ]", "", title or "", flags=re.UNICODE).strip()
     underscored = re.sub(r"\s+", "_", cleaned)
     collapsed = re.sub(r"_+", "_", underscored).strip("_")
-    return collapsed or "Untitled_Project"
+    return collapsed[:80].strip("_") or "Untitled_Project"
 
 
 class ProjectPaths:

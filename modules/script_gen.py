@@ -143,8 +143,11 @@ Fail any check → rewrite before output."""
 
 
 def _safe_title(raw: str) -> str:
-    english_only = re.sub(r"[^A-Za-z ]", "", raw)
-    return re.sub(r"_+", "_", re.sub(r"\s+", "_", english_only.strip())).strip("_") or "Untitled_Project"
+    # Keep Latin AND Arabic letters (Unicode word chars) so Arabic titles do not
+    # collapse to "Untitled_Project" and overwrite each other's folders.
+    cleaned = re.sub(r"[^\w\u0600-\u06FF ]", "", raw or "", flags=re.UNICODE)
+    cleaned = re.sub(r"_+", "_", re.sub(r"\s+", "_", cleaned.strip())).strip("_")
+    return cleaned[:80].strip("_") or "Untitled_Project"
 
 
 # Word-to-number lookup used by _parse_duration and _parse_scene_no

@@ -25,6 +25,11 @@ VOICE_MAP = {
     "hi-IN-MadhurNeural":    (None,         "hi-IN-MadhurNeural"),       # Hindi Male fallback
     "ur-PK-UzmaNeural":      (None,         "ur-PK-UzmaNeural"),         # Urdu Female Pakistan
     "ur-PK-AsadNeural":      (None,         "ur-PK-AsadNeural"),         # Urdu Male Pakistan
+    # ── Arabic native voices — edge-tts only (Kokoro has no Arabic) ───────
+    "ar-SA-HamedNeural":     (None,         "ar-SA-HamedNeural"),        # Arabic male (standard, closest to Sudanese news voice)
+    "ar-SA-ZariyahNeural":   (None,         "ar-SA-ZariyahNeural"),      # Arabic female
+    "ar-EG-ShakirNeural":    (None,         "ar-EG-ShakirNeural"),       # Egyptian Arabic male
+    "ar-EG-SalmaNeural":     (None,         "ar-EG-SalmaNeural"),        # Egyptian Arabic female
     # ── Legacy keys (old configs / stale CONFIG_YAML_B64 secret) ─────────
     "am_adam":               ("am_michael", "en-US-GuyNeural"),          # am_adam is F-grade in v1.0
     "en-US-GuyNeural":       ("am_michael", "en-US-GuyNeural"),
@@ -37,6 +42,8 @@ EDGE_ONLY_VOICES: set[str] = {
     "hi-IN-SwaraNeural", "hi-IN-MadhurNeural",
     "ur-PK-UzmaNeural",  "ur-PK-AsadNeural",
     "ur-IN-GulNeural",   "ur-IN-SalmanNeural",
+    "ar-SA-HamedNeural", "ar-SA-ZariyahNeural",
+    "ar-EG-ShakirNeural", "ar-EG-SalmaNeural",
 }
 
 DEFAULT_VOICE_PAIR = ("am_michael", "en-US-GuyNeural")

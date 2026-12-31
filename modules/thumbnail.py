@@ -17,9 +17,40 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 
 logger = logging.getLogger("pipeline.thumbnail")
 
-FONT_PATH = Path(__file__).resolve().parent.parent / "assets" / "fonts" / "Anton-Regular.ttf"
+FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+FONT_PATH = FONT_DIR / "Anton-Regular.ttf"
+FONT_PATH_AR = FONT_DIR / "Amiri-Bold.ttf"
 
 _DEFAULT_ACCENT = (255, 211, 79)  # warm gold
+
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def _has_arabic(text: str) -> bool:
+    return bool(_ARABIC_RE.search(text or ""))
+
+
+def _has_raqm() -> bool:
+    try:
+        from PIL import features
+        return bool(features.check("raqm"))
+    except Exception:
+        return False
+
+
+def _shape_arabic(text: str) -> str:
+    """Visual-order Arabic for Pillow builds without libraqm (pure-Python deps)."""
+    try:
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        shaped = []
+        for line in (text or "").splitlines() or [""]:
+            r = arabic_reshaper.reshape(line)
+            shaped.append(get_display(r))
+        return "\n".join(shaped)
+    except Exception as e:
+        logger.warning(f"arabic shaping unavailable ({e}) — thumbnail text may be disconnected")
+        return text
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -37,9 +68,10 @@ def accent_rgb_from_ass(ass_color: str) -> tuple:
     return _DEFAULT_ACCENT
 
 
-def _font(size: int) -> ImageFont.FreeTypeFont:
+def _font(size: int, arabic: bool = False) -> ImageFont.FreeTypeFont:
+    path = FONT_PATH_AR if (arabic and FONT_PATH_AR.is_file()) else FONT_PATH
     try:
-        return ImageFont.truetype(str(FONT_PATH), max(8, int(size)))
+        return ImageFont.truetype(str(path), max(8, int(size)))
     except Exception:
         return ImageFont.load_default()
 
@@ -121,9 +153,10 @@ def _accent_glow(size, center, accent, radius_frac=0.42, intensity=0.55):
 def _fit_lines(text: str, max_w: int, max_h: int, max_lines: int = 3,
                hi: int = 200, lo: int = 30):
     """Largest Anton size whose word-wrapped lines fit (max_w, max_h, max_lines)."""
-    words = text.upper().split()
+    arabic = _has_arabic(text)
+    words = (text if arabic else text.upper()).split()
     for size in range(hi, lo - 1, -4):
-        font = _font(size)
+        font = _font(size, arabic)
         stroke = max(2, size // 9)
         # greedy wrap
         lines, cur = [], ""
@@ -148,9 +181,9 @@ def _fit_lines(text: str, max_w: int, max_h: int, max_lines: int = 3,
         if total_h <= max_h:
             return font, lines, stroke, line_h
     # fallback smallest
-    font = _font(lo)
+    font = _font(lo, arabic)
     stroke = max(2, lo // 9)
-    return font, [text.upper()], stroke, _line_size(font, "Ay", stroke)[1]
+    return font, [text if arabic else text.upper()], stroke, _line_size(font, "Ay", stroke)[1]
 
 
 def _draw_headline(base: Image.Image, lines, font, stroke, line_h,
@@ -190,8 +223,9 @@ def _draw_keyword_tag(base: Image.Image, keyword: str, accent, cx: int, top_y: i
     """Accent rounded box with the keyword (the 'highlighted' attention word)."""
     if not keyword:
         return top_y
-    kw = keyword.upper().strip()
-    font = _font(scale)
+    arabic = _has_arabic(keyword)
+    kw = keyword.strip() if arabic else keyword.upper().strip()
+    font = _font(scale, arabic)
     tw, th = _line_size(font, kw)
     pad_x, pad_y = int(scale * 0.45), int(scale * 0.22)
     bw, bh = tw + pad_x * 2, th + pad_y * 2
@@ -205,7 +239,7 @@ def _draw_keyword_tag(base: Image.Image, keyword: str, accent, cx: int, top_y: i
     # readable text colour on the accent (luminance check)
     lum = 0.299 * accent[0] + 0.587 * accent[1] + 0.114 * accent[2]
     fg = (20, 20, 20, 255) if lum > 150 else (255, 255, 255, 255)
-    d.text((cx - tw // 2, y0 + pad_y), kw, font=font, fill=fg)
+    d.text((cx, y0 + bh // 2), kw, font=font, fill=fg, anchor="mm")
     return y0 - int(scale * 0.25)
 
 
@@ -243,6 +277,10 @@ def _save_jpg(img: Image.Image, out_path: str, max_bytes: int = 2_000_000):
 
 def compose(src_path: str, out_path: str, text: str, keyword: str,
             accent, channel_name: str, size: tuple):
+    # Arabic on Pillow without libraqm needs pre-shaping + bidi reordering.
+    if _has_arabic(text or keyword or "") and not _has_raqm():
+        text = _shape_arabic(text or "")
+        keyword = _shape_arabic(keyword or "")
     w, h = size
     landscape = w >= h
     src = Image.open(src_path).convert("RGB")

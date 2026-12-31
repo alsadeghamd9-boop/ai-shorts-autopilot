@@ -237,20 +237,59 @@ async def process_scene(
         # Step keys are versioned: a job resumed across the pipeline
         # upgrade regenerates styling-dependent artifacts but reuses the
         # expensive image + audio steps.
-        if db.is_step_done(job_id, scene_no, "subtitle_v3"):
-            subtitle_path = Path(db.get_step_path(job_id, scene_no, "subtitle_v3"))
+        cap_cfg = config.get("video", {})
+        fonts_dir = str(config.get("pipeline", {}).get("fonts_dir", "assets/fonts"))
+        scene_text = str(scene.scene_text or "")
+        from modules.captions import has_arabic
+        is_arabic_caption = has_arabic(scene_text) or (scene_no == 1 and has_arabic(hook_text or ""))
+        if db.is_step_done(job_id, scene_no, "subtitle_v4"):
+            subtitle_path = Path(db.get_step_path(job_id, scene_no, "subtitle_v4"))
             logger.info(f"{tag} subtitle: already done")
+        elif is_arabic_caption:
+            # Arabic: render caption events as transparent PNGs (Pillow +
+            # arabic_reshaper + bidi) so RTL is correct on every ffmpeg build.
+            # The step stores a JSON manifest of {png, start, end} events.
+            from modules.captions import generate_arabic_caption_events
+            cap_font = str(cap_cfg.get("caption_font") or "Amiri")
+            base = paths.subtitle_path(scene_no)
+            manifest_path = base.with_suffix(".json")
+            events = generate_arabic_caption_events(
+                audio_path=str(raw_audio),
+                out_dir=str(base.parent),
+                prefix=f"{paths.title}_scene_{scene_no:02d}",
+                scene_text=scene_text,
+                accent_color=cap_cfg.get("subtitle_color", "&H0000D7FF"),
+                hook_text=hook_text if scene_no == 1 else "",
+                font_name=cap_font,
+                hook_font_name=str(cap_cfg.get("hook_font") or cap_font),
+                font_size=int(cap_cfg.get("caption_size", 88)),
+                hook_font_size=int(cap_cfg.get("hook_size", 92)),
+                language=str(cap_cfg.get("caption_language") or "ar"),
+                fonts_dir=fonts_dir,
+            )
+            import json as _json
+            manifest_path.write_text(_json.dumps(events, ensure_ascii=False), encoding="utf-8")
+            subtitle_path = manifest_path
+            db.mark_step_done(job_id, scene_no, "subtitle_v4", str(subtitle_path))
+            logger.info(f"{tag} Arabic caption overlays saved ({len(events)} events)")
         else:
             subtitle_path = paths.subtitle_path(scene_no)
+            cap_font = str(cap_cfg.get("caption_font") or "Anton")
             generate_hormozi_ass(
                 audio_path=str(raw_audio),
                 output_ass_path=str(subtitle_path),
-                scene_text=str(scene.scene_text or ""),
-                accent_color=config.get("video", {}).get("subtitle_color", "&H0000D7FF"),
+                scene_text=scene_text,
+                accent_color=cap_cfg.get("subtitle_color", "&H0000D7FF"),
                 hook_text=hook_text if scene_no == 1 else "",
                 emphasis_words=getattr(scene, "emphasis_words", []),
+                font_name=cap_font,
+                hook_font_name=str(cap_cfg.get("hook_font") or cap_font),
+                font_size=int(cap_cfg.get("caption_size", 112)),
+                hook_font_size=int(cap_cfg.get("hook_size", 116)),
+                language=str(cap_cfg.get("caption_language") or ""),
+                fonts_dir=fonts_dir,
             )
-            db.mark_step_done(job_id, scene_no, "subtitle_v3", str(subtitle_path))
+            db.mark_step_done(job_id, scene_no, "subtitle_v4", str(subtitle_path))
             logger.info(f"{tag} subtitle saved")
 
         # ── Step 4: Silent motion video ───────────────────────────────────────
@@ -284,13 +323,15 @@ async def process_scene(
 
             fonts_dir = config.get("pipeline", {}).get("fonts_dir", "assets/fonts")
             silent_video = paths.silent_video_path(scene_no)
+            caption_manifest = str(subtitle_path) if str(subtitle_path).endswith(".json") else ""
             await render_motion_video(
                 image_path=str(image_path),
                 duration=render_duration,
                 zoom_expr=motion["zoom"],
                 x_expr=motion["x"],
                 y_expr=motion["y"],
-                ass_path=str(subtitle_path),
+                ass_path="" if caption_manifest else str(subtitle_path),
+                caption_manifest=caption_manifest,
                 fps=fps,
                 output_path=str(silent_video),
                 quality_preset=video_cfg.get("quality_preset", "fast"),

@@ -233,6 +233,17 @@ jobs:
             python daily_runner.py "${args[@]}"
           fi
 
+      # QA mode (no_upload=true): keep the rendered MP4 downloadable from the
+      # Actions run page — no upload to any social platform happens in QA mode.
+      - name: Upload rendered video artifact (QA mode)
+        if: ${{ always() && github.event.inputs.no_upload == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-video
+          path: /tmp/video_output
+          if-no-files-found: warning
+          retention-days: 7
+
       - name: Disk report
         if: always()
         run: |
