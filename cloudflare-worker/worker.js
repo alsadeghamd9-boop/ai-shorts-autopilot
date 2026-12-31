@@ -298,9 +298,14 @@ async function handleVideo(request, env, url) {
   );
   if (!artifact) return fail("artifact qa-video not found for this run yet", 404);
 
-  const z = await gh(env, `/repos/${repo}/actions/artifacts/${artifact.id}/zip`, {
-    redirect: "follow",
+  let z = await gh(env, `/repos/${repo}/actions/artifacts/${artifact.id}/zip`, {
+    redirect: "manual",
   });
+  if (z.status >= 300 && z.status < 400) {
+    const loc = z.headers.get("location");
+    // Signed storage URL: send it WITHOUT the GitHub token, or it answers 401.
+    z = await fetch(loc);
+  }
   if (!z.ok) return fail(`artifact download failed (${z.status})`, 502);
 
   const buf = await z.arrayBuffer();
