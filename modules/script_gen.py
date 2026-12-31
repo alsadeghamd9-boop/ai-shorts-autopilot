@@ -374,7 +374,7 @@ async def _call_openai_compat(client, provider, gen, prompt_text) -> Optional[st
 async def _call_gemini(client, provider, gen, prompt_text, keys) -> Optional[str]:
     """Google Gemini generateContent across the key pool, with a model
     priority list (better model first, cheap try; last model = deep retry)."""
-    model_list = [m for m in (provider.get("models") or []) if m] or [provider.get("model", "gemini-2.5-flash")]
+    model_list = [m for m in (provider.get("models") or []) if m] or [provider.get("model", "gemini-3.5-flash-lite")]
     payload = {
         "contents": [{"parts": [{"text": prompt_text}]}],
         "generationConfig": {
@@ -383,7 +383,6 @@ async def _call_gemini(client, provider, gen, prompt_text, keys) -> Optional[str
             "topK": gen["top_k"],
             "maxOutputTokens": 16384,
             "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingBudget": 0}
         },
         "safetySettings": [
             {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
@@ -397,9 +396,16 @@ async def _call_gemini(client, provider, gen, prompt_text, keys) -> Optional[str
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         use_keys = keys if is_last else keys[:8]
         attempts = 5 if is_last else 2
+        # thinkingBudget=0 is rejected (400) by Gemini 3.x models; only send it
+        # to models that accept it (2.x).
+        model_payload = payload
+        if model.startswith("gemini-2"):
+            gc = dict(payload["generationConfig"])
+            gc["thinkingConfig"] = {"thinkingBudget": 0}
+            model_payload = {**payload, "generationConfig": gc}
         for key in use_keys:
             headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-            resp = await _post_with_retry(client, url, headers, payload, attempts, f"gemini:{model}")
+            resp = await _post_with_retry(client, url, headers, model_payload, attempts, f"gemini:{model}")
             if resp is not None:
                 data = resp.json()
                 candidate = data.get("candidates", [{}])[0]
@@ -443,7 +449,7 @@ async def generate_script(
     topic: str,
     channel: str,
     api_key: str,
-    model: str = "gemini-2.0-flash",
+    model: str = "gemini-3.5-flash-lite",
     temperature: float = 0.95,
     top_p: float = 0.95,
     top_k: int = 40,

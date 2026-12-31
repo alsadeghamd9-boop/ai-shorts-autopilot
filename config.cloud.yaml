@@ -3,8 +3,8 @@
 # injected into it by the workflow at run time.
 gemini:
   api_key: "PLACEHOLDER_GEMINI_API_KEY"
-  model: gemini-2.5-flash
-  models: [gemini-2.5-flash]
+  model: gemini-3.5-flash-lite
+  models: [gemini-3.5-flash-lite]
   temperature: 0.92
   top_p: 0.95
   top_k: 40
@@ -15,7 +15,7 @@ llm:
   top_k: 40
   providers:
     - type: gemini
-      models: [gemini-2.5-flash]
+      models: [gemini-3.5-flash-lite]
 
 kokoro:
   base_url: http://localhost:8002
