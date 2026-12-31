@@ -89,7 +89,6 @@ jobs:
           # so pip doesn't pull the 3-4GB CUDA build.
           pip install --retries 10 --timeout 60 torch --index-url https://download.pytorch.org/whl/cpu
           pip install --retries 10 --timeout 60 -r requirements.txt
-          python -m spacy download en_core_web_sm
 
       - name: Cache HuggingFace models (Whisper / Pocket TTS)
         uses: actions/cache@v5.0.5
@@ -269,7 +268,7 @@ jobs:
         with:
           name: qa-video
           path: /tmp/video_output
-          if-no-files-found: warning
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Disk report
