@@ -10,7 +10,7 @@ from uploaders.tiktok import TikTokUploader
 from uploaders.meta import MetaUploader
 from pipeline.orchestrator import run_topic
 from utils.database import Database
-from modules.topics import TopicsManager
+from modules.topics import TopicsManager, TopicRow
 from modules.tts import ensure_kokoro_running
 from main import load_config
 import yaml
