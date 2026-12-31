@@ -1,0 +1,85 @@
+# Cloud config used by GitHub Actions when CONFIG_YAML_B64 is not set.
+# Contains NO secrets: GEMINI_API_KEY and CLOUDFLARE_WORKER_URL secrets are
+# injected into it by the workflow at run time.
+gemini:
+  api_key: "PLACEHOLDER_GEMINI_API_KEY"
+  model: gemini-3.5-flash-lite
+  models: [gemini-3.5-flash-lite]
+  temperature: 0.92
+  top_p: 0.95
+  top_k: 40
+
+llm:
+  temperature: 0.9
+  top_p: 0.95
+  top_k: 40
+  providers:
+    - type: gemini
+      models: [gemini-3.5-flash-lite]
+
+kokoro:
+  base_url: http://localhost:8002
+  voice: ar-SA-HamedNeural
+  speed: 1.0
+
+image_providers:
+  - "https://ai-image-worker.YOUR-SUBDOMAIN.workers.dev/?key=YOUR_ACCESS_KEY"
+
+video:
+  fps: 30
+  width: 1024
+  height: 1792
+  render_width: 1080
+  render_height: 1920
+  scene_tail_pad: 0.35
+  transition_duration: 0
+  crf: 15
+  supersample: 1.5
+  quality_preset: veryfast
+  use_gpu: false
+  flash_cuts: true
+  progress_bar: true
+  watermark: true
+  hook_boost: true
+  cinematic_finish: true
+  bloom: false
+  subtitle_color: "&H0000D7FF"
+  caption_font: Amiri
+  hook_font: Amiri
+  caption_size: 88
+  hook_size: 92
+  caption_language: ar
+thumbnails: true
+
+pipeline:
+  max_parallel_scenes: 2
+  output_root: output
+  music_dir: assets/music
+  sfx_dir: assets/sfx
+  fonts_dir: assets/fonts
+  music_path: assets/background.mp3
+  music_volume: 0.15
+  voice_volume: 1.0
+  target_max_duration: 175
+  use_heartbeat: false
+  # If Cloudflare Workers AI is not configured or its free quota is used up,
+  # render a local styled backdrop per scene instead of failing the video.
+  image_fallback: true
+
+topics_file: topics.xlsx
+google_sheet_id: ""
+google_sa_file: google_service_account.json
+
+db_path: pipeline_jobs.db
+logs_dir: logs
+
+channels:
+  - name: Sudan Stories
+    platforms: [youtube]
+    sheet: Sudan Stories
+    voice: ar-SA-HamedNeural
+    speed: 1.0
+    music_mood: epic_history
+    subtitle_color: "&H0000D7FF"
+    priority: true
+    motion_graphics: false
