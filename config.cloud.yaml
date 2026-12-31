@@ -51,6 +51,26 @@ video:
   caption_language: ar
 thumbnails: true
 
+# Real AI motion clips per scene (free Kaggle GPU, LTX-Video 2B distilled).
+# Needs GitHub secrets KAGGLE_USERNAME + KAGGLE_KEY (or KAGGLE_API_TOKEN).
+# If the secrets are missing or Kaggle fails, the video still finishes with
+# still images + Ken Burns motion, and metadata.json says so (video_mode).
+video_clips:
+  enabled: true
+  backend: kaggle
+  model_repo: Lightricks/LTX-Video
+  checkpoint: ltxv-2b-0.9.8-distilled.safetensors
+  width: 576
+  height: 1024
+  frames: 97
+  fps: 24
+  steps: 8
+  seed: 0
+  max_scenes: 24
+  timeout_min: 90
+  poll_seconds: 20
+  kernel_slug: shorts-factory-clips
+
 pipeline:
   max_parallel_scenes: 2
   output_root: output

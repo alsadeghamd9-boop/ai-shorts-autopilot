@@ -108,6 +108,32 @@ async def run_topic(
             if s.scene_no in cards:
                 s.graphic["path"] = cards[s.scene_no]
 
+    # ── Real AI motion clips (free Kaggle GPU; falls back to still images) ────
+    clip_paths: dict = {}
+    clips_info = {
+        "mode": "images", "made": 0, "total": len(script.scenes),
+        "reason": "video_clips_disabled",
+    }
+    if bool(config.get("video_clips", {}).get("enabled", False)):
+        try:
+            from modules.ai_clips import prepare_scene_clips
+            clip_paths, clips_info = await prepare_scene_clips(
+                scenes=script.scenes,
+                job_id=job_id,
+                config=config,
+                db=db,
+                paths=paths,
+                image_gen=image_gen,
+                channel_name=channel_name,
+            )
+        except Exception as e:
+            logger.warning(f"AI clip step failed (continuing with still images): {e}")
+            clip_paths = {}
+            clips_info = {
+                "mode": "images", "made": 0, "total": len(script.scenes),
+                "reason": f"exception: {str(e)[:120]}",
+            }
+
     tasks = [
         process_scene(
             scene=s,
@@ -122,6 +148,7 @@ async def run_topic(
             hook_text=script.hook_text,
             progress=progress,
             progress_task=progress_task,
+            clip_path=clip_paths.get(s.scene_no, ""),
         )
         for s in script.scenes
     ]
@@ -297,6 +324,11 @@ async def run_topic(
         "duration_s": round(duration, 1),
         "full_path": full_path,
         "shorts_path": shorts_path,
+        # Which visuals the video really used: ai_clips | mixed | images
+        "video_mode": clips_info.get("mode", "images"),
+        "clips_used": clips_info.get("made", 0),
+        "scenes_total": len(script.scenes),
+        "clips_reason": clips_info.get("reason", ""),
     }
 
     metadata_path = Path(full_path).parent / "metadata.json"
@@ -321,12 +353,13 @@ async def run_topic(
     # mark_job_completed — keeps resume safe: a re-entry short-circuits on
     # is_job_completed and never looks for the deleted scene files.
     if not keep_intermediates:
-        for d in (paths.images, paths.audio, paths.silent_video, paths.scene_video):
+        for d in (paths.images, paths.audio, paths.silent_video, paths.scene_video, paths.clips):
             purge(d, f"{script.title}/{d.name}")
         purge(final_video, "pre-mix merge output")
         log_free(f"end of '{script.title}'", paths.final)
 
-    logger.info(f"[DONE] {script.title}")
+    logger.info(f"[DONE] {script.title} (visuals: {clips_info.get('mode', 'images')} "
+                f"{clips_info.get('made', 0)}/{len(script.scenes)} clips)")
     logger.info(f"  Full video   -> {full_path}")
     logger.info(f"  Shorts video -> {shorts_path}")
 

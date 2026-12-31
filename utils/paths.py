@@ -21,9 +21,10 @@ class ProjectPaths:
         self.silent_video = self.root / "silent_video"
         self.scene_video = self.root / "scene_video"
         self.final = self.root / "final"
+        self.clips = self.root / "clips"
 
     def create_all(self):
-        for d in [self.images, self.audio, self.silent_video, self.scene_video, self.final]:
+        for d in [self.images, self.audio, self.silent_video, self.scene_video, self.final, self.clips]:
             d.mkdir(parents=True, exist_ok=True)
 
     def _stamp(self) -> int:

@@ -215,6 +215,7 @@ async def render_motion_video(
     finish: bool = False,
     overlay_path: str = "",
     caption_manifest: str = "",
+    clip_path: str = "",
 ):
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     ass_escaped = _escape_filter_path(ass_path)
@@ -236,23 +237,40 @@ async def render_motion_video(
     # Single-chain (no split/blend) so it stays cheap on a 2-core runner.
     cinematic = "unsharp=5:5:0.8:3:3:0.0,rgbashift=rh=2:bh=-2," if finish else ""
 
-    vf = (
-        f"scale={ss_w}:{ss_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={ss_w}:{ss_h},"
-        f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':d=1:s=1080x1920:fps={fps},"
-        f"{grade or DEFAULT_GRADE},"
-        f"{cinematic}"
-        f"{flash}"
-        f"noise=alls=5:allf=t+u,"
-        f"vignette=PI/3,"
-    )
+    use_clip = bool(clip_path) and Path(clip_path).is_file()
+    if use_clip:
+        # Real AI motion clip: loop it to fill the whole scene, crop to 9:16,
+        # then apply the same grade / finish / captions as the still path.
+        vf = (
+            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+            "crop=1080:1920,"
+            f"fps={fps},"
+            "setpts=PTS-STARTPTS,"
+            f"{grade or DEFAULT_GRADE},"
+            f"{cinematic}"
+            f"{flash}"
+            f"noise=alls=5:allf=t+u,"
+            f"vignette=PI/3,"
+        )
+        cmd = ["ffmpeg", "-y", "-stream_loop", "-1", "-i", clip_path]
+    else:
+        vf = (
+            f"scale={ss_w}:{ss_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={ss_w}:{ss_h},"
+            f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':d=1:s=1080x1920:fps={fps},"
+            f"{grade or DEFAULT_GRADE},"
+            f"{cinematic}"
+            f"{flash}"
+            f"noise=alls=5:allf=t+u,"
+            f"vignette=PI/3,"
+        )
 
-    cmd = [
-        "ffmpeg", "-y",
-        "-loop", "1",
-        "-t", f"{duration:.3f}",
-        "-i", image_path,
-    ]
+        cmd = [
+            "ffmpeg", "-y",
+            "-loop", "1",
+            "-t", f"{duration:.3f}",
+            "-i", image_path,
+        ]
 
     # Caption events rendered by us as transparent PNGs (Arabic path): each PNG
     # is a single-frame input held by overlay eof_action=repeat and shown only
@@ -309,6 +327,8 @@ async def render_motion_video(
     else:
         cmd.extend(["-c:v", "libx264", "-preset", quality_preset, "-crf", str(crf)])
 
+    if use_clip:
+        cmd += ["-t", f"{duration:.3f}"]
     cmd.append(output_path)
 
     await _run_ffmpeg(cmd, "render_motion scene")

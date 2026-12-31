@@ -131,6 +131,111 @@ def _make_fallback_image(width: int, height: int, scene_no: int = 0) -> bytes:
     return buf.getvalue()
 
 
+async def ensure_scene_image(
+    scene,
+    job_id: str,
+    config,
+    db: Database,
+    paths: ProjectPaths,
+    image_gen: ImageGenerator,
+    channel_name: str = "",
+) -> Path:
+    """Return the scene still image path, generating it once and saving the
+    result in the DB `image` step (shared by the scene loop and the AI clip
+    pre-pass, so each image is generated only once)."""
+    scene_no = scene.scene_no
+    tag = f"[Scene {str(scene_no).zfill(2)}]"
+    if db.is_step_done(job_id, scene_no, "image"):
+        done = Path(db.get_step_path(job_id, scene_no, "image"))
+        if done.is_file():
+            logger.info(f"{tag} image: already done → {done.name}")
+            return done
+
+    safe_prompt = (
+        str(scene.image_prompt or scene.scene_text)
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .replace('"', "'")
+        .strip()
+    )
+    full_prompt = (
+        f"{safe_prompt} vertical 9:16 portrait composition for reels and shorts "
+        "subject centered mobile framing single subject only one face clean composition"
+    )
+    try:
+        image_bytes = await image_gen.generate_image(
+            title=paths.title,
+            scene_no=scene_no,
+            prompt=full_prompt,
+            width=config["video"]["width"],
+            height=config["video"]["height"],
+        )
+        logger.info(f"{tag} image saved ({len(image_bytes)//1024}KB)")
+    except AllProvidersExhausted as exc:
+        w = config["video"]["width"]
+        h = config["video"]["height"]
+
+        if not exc.likely_content_block:
+            # ── Rate-limit / unconfigured exhaustion ───────────────────────
+            # If the channel allows local fallback (free, no key), build
+            # a styled placeholder backdrop so the video still finishes.
+            # Otherwise re-raise and resume on the next run.
+            if bool(config.get("pipeline", {}).get("image_fallback", False)):
+                logger.warning(
+                    f"{tag} ALL image providers unavailable — "
+                    f"using local fallback backdrop (pipeline.image_fallback=true)"
+                )
+                image_bytes = _make_fallback_image(w, h, scene_no)
+            else:
+                logger.error(
+                    f"{tag} ALL providers exhausted due to RATE LIMITING — "
+                    f"no fallback attempted. Scene will fail and retry next run."
+                )
+                raise
+
+        else:
+            # ── Content policy block ───────────────────────────────────────
+            # All workers rejected the prompt (content filter, 3030).
+            # The prompt itself is the problem — not the workers.
+            # Use channel-specific themed safe prompts instead.
+            logger.warning(
+                f"{tag} CONTENT POLICY BLOCK detected — "
+                f"switching to {channel_name or 'generic'} themed fallback prompts."
+            )
+            fallbacks = _CHANNEL_FALLBACKS.get(channel_name, _GENERIC_FALLBACKS)
+            image_bytes = None
+            for i, fallback_prompt in enumerate(fallbacks, 1):
+                try:
+                    image_bytes = await image_gen.generate_image(
+                        title=paths.title,
+                        scene_no=scene_no,
+                        prompt=fallback_prompt,
+                        width=w,
+                        height=h,
+                    )
+                    logger.warning(
+                        f"{tag} using {channel_name or 'generic'} themed fallback #{i}"
+                    )
+                    break
+                except AllProvidersExhausted:
+                    continue
+            if image_bytes is None:
+                if bool(config.get("pipeline", {}).get("image_fallback", False)):
+                    image_bytes = _make_fallback_image(w, h, scene_no)
+                    logger.warning(f"{tag} all fallback prompts blocked — using local backdrop")
+                else:
+                    raise AllProvidersExhausted(
+                        f"All providers blocked for scene {scene_no}",
+                        likely_content_block=True,
+                    )
+
+    ext = "jpg"
+    image_path = paths.image_path(scene_no, ext)
+    image_path.write_bytes(image_bytes)
+    db.mark_step_done(job_id, scene_no, "image", str(image_path))
+    return image_path
+
+
 async def process_scene(
     scene,
     job_id: str,
@@ -144,98 +249,16 @@ async def process_scene(
     hook_text: str = "",
     progress=None,
     progress_task=None,
+    clip_path: str = "",
 ) -> Path:
     async with semaphore:
         scene_no = scene.scene_no
         tag = f"[Scene {str(scene_no).zfill(2)}]"
 
         # ── Step 1: Image ─────────────────────────────────────────────────────
-        if db.is_step_done(job_id, scene_no, "image"):
-            image_path = Path(db.get_step_path(job_id, scene_no, "image"))
-            logger.info(f"{tag} image: already done → {image_path.name}")
-        else:
-            safe_prompt = (
-                str(scene.image_prompt or scene.scene_text)
-                .replace("\n", " ")
-                .replace("\r", " ")
-                .replace('"', "'")
-                .strip()
-            )
-            full_prompt = (
-                f"{safe_prompt} vertical 9:16 portrait composition for reels and shorts "
-                "subject centered mobile framing single subject only one face clean composition"
-            )
-            try:
-                image_bytes = await image_gen.generate_image(
-                    title=paths.title,
-                    scene_no=scene_no,
-                    prompt=full_prompt,
-                    width=config["video"]["width"],
-                    height=config["video"]["height"],
-                )
-                logger.info(f"{tag} image saved ({len(image_bytes)//1024}KB)")
-            except AllProvidersExhausted as exc:
-                w = config["video"]["width"]
-                h = config["video"]["height"]
-
-                if not exc.likely_content_block:
-                    # ── Rate-limit / unconfigured exhaustion ───────────────────
-                    # If the channel allows local fallback (free, no key), build
-                    # a styled placeholder backdrop so the video still finishes.
-                    # Otherwise re-raise and resume on the next run.
-                    if bool(config.get("pipeline", {}).get("image_fallback", False)):
-                        logger.warning(
-                            f"{tag} ALL image providers unavailable — "
-                            f"using local fallback backdrop (pipeline.image_fallback=true)"
-                        )
-                        image_bytes = _make_fallback_image(w, h, scene_no)
-                    else:
-                        logger.error(
-                            f"{tag} ALL providers exhausted due to RATE LIMITING — "
-                            f"no fallback attempted. Scene will fail and retry next run."
-                        )
-                        raise
-
-                else:
-                    # ── Content policy block ───────────────────────────────────
-                    # All workers rejected the prompt (content filter, 3030).
-                    # The prompt itself is the problem — not the workers.
-                    # Use channel-specific themed safe prompts instead.
-                    logger.warning(
-                        f"{tag} CONTENT POLICY BLOCK detected — "
-                        f"switching to {channel_name or 'generic'} themed fallback prompts."
-                    )
-                    fallbacks = _CHANNEL_FALLBACKS.get(channel_name, _GENERIC_FALLBACKS)
-                    image_bytes = None
-                    for i, fallback_prompt in enumerate(fallbacks, 1):
-                        try:
-                            image_bytes = await image_gen.generate_image(
-                                title=paths.title,
-                                scene_no=scene_no,
-                                prompt=fallback_prompt,
-                                width=w,
-                                height=h,
-                            )
-                            logger.warning(
-                                f"{tag} using {channel_name or 'generic'} themed fallback #{i}"
-                            )
-                            break
-                        except AllProvidersExhausted:
-                            continue
-                    if image_bytes is None:
-                        if bool(config.get("pipeline", {}).get("image_fallback", False)):
-                            image_bytes = _make_fallback_image(w, h, scene_no)
-                            logger.warning(f"{tag} all fallback prompts blocked — using local backdrop")
-                        else:
-                            raise AllProvidersExhausted(
-                                f"All providers blocked for scene {scene_no}",
-                                likely_content_block=True,
-                            )
-
-            ext = "jpg"
-            image_path = paths.image_path(scene_no, ext)
-            image_path.write_bytes(image_bytes)
-            db.mark_step_done(job_id, scene_no, "image", str(image_path))
+        image_path = await ensure_scene_image(
+            scene, job_id, config, db, paths, image_gen, channel_name
+        )
 
         # ── Step 2: TTS Audio ─────────────────────────────────────────────────
         if db.is_step_done(job_id, scene_no, "audio_v2"):
@@ -337,9 +360,14 @@ async def process_scene(
             logger.info(f"{tag} subtitle saved")
 
         # ── Step 4: Silent motion video ───────────────────────────────────────
-        if db.is_step_done(job_id, scene_no, "silent_video_v3"):
-            silent_video = Path(db.get_step_path(job_id, scene_no, "silent_video_v3"))
-            logger.info(f"{tag} silent_video: already done")
+        # A real AI motion clip (if one was generated for this scene) replaces
+        # the still image; the clip is looped to the full scene length and gets
+        # the same grade, finish and captions.
+        clip_use = clip_path if (clip_path and Path(clip_path).is_file()) else ""
+        silent_step = "silent_video_clip_v1" if clip_use else "silent_video_v3"
+        if db.is_step_done(job_id, scene_no, silent_step):
+            silent_video = Path(db.get_step_path(job_id, scene_no, silent_step))
+            logger.info(f"{tag} silent_video: already done ({silent_step})")
         else:
             video_cfg = config["video"]
             fps = int(video_cfg.get("fps", 30))
@@ -387,10 +415,11 @@ async def process_scene(
                 flash_in=flash_in,
                 finish=bool(video_cfg.get("cinematic_finish", True)),
                 overlay_path=(getattr(scene, "graphic", None) or {}).get("path", ""),
+                clip_path=clip_use,
             )
-            db.mark_step_done(job_id, scene_no, "silent_video_v3", str(silent_video))
+            db.mark_step_done(job_id, scene_no, silent_step, str(silent_video))
             logger.info(
-                f"{tag} silent video rendered ({motion['desc']}, {mood}, "
+                f"{tag} silent video rendered ({'AI clip' if clip_use else motion['desc']}, {mood}, "
                 f"{audio_duration:.2f}s voice + {scene_tail_pad:.2f}s tail)"
             )
 

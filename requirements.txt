@@ -27,3 +27,5 @@ pocket-tts>=4.0.1
 # Arabic shaping for thumbnails on Pillow builds without libraqm
 arabic-reshaper
 python-bidi
+# Kaggle CLI — pushes the free GPU notebook that renders AI motion clips
+kaggle

@@ -152,7 +152,13 @@ jobs:
         env:
           GEMINI_API_KEY:        ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
+          KAGGLE_USERNAME:       ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY:            ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN:      ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
+          for v in "$KAGGLE_USERNAME" "$KAGGLE_KEY" "$KAGGLE_API_TOKEN"; do
+            [ -n "$v" ] && echo "::add-mask::$v"
+          done
           python - <<'PYEOF'
           import re, yaml, pathlib
           SENSITIVE = re.compile(r"key|token|secret|pass|_id$|providers|url", re.I)
@@ -248,6 +254,11 @@ jobs:
           # TikTok (optional, needs an audited TikTok developer app)
           TIKTOK_CLIENT_KEY:    ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          # Free Kaggle GPU for AI motion clips (optional — without them the
+          # video uses still images + Ken Burns and says so in the summary)
+          KAGGLE_USERNAME:  ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY:       ${{ secrets.KAGGLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           IN_CHANNEL:   ${{ github.event.inputs.channel }}
           IN_SKIP:      ${{ github.event.inputs.skip_channels }}
           IN_NO_UPLOAD: ${{ github.event.inputs.no_upload }}
@@ -283,6 +294,39 @@ jobs:
           path: /tmp/video_output
           if-no-files-found: warn
           retention-days: 7
+
+      # Says plainly in the run summary whether the video used real AI motion
+      # clips or fell back to still images (Ken Burns) — read from metadata.json.
+      - name: Report video source (AI motion clips or still images)
+        if: always()
+        run: |
+          python - <<'PYEOF'
+          import glob, json, os
+          paths = glob.glob("/tmp/video_output/*/*/final/metadata.json")
+          lines = []
+          for p in sorted(paths):
+              try:
+                  m = json.load(open(p, encoding="utf-8"))
+              except Exception:
+                  continue
+              mode = m.get("video_mode", "images")
+              made = int(m.get("clips_used", 0) or 0)
+              total = int(m.get("scenes_total", 0) or 0)
+              title = m.get("viral_title") or m.get("title") or p
+              if mode == "ai_clips":
+                  txt = f"مقاطع فيديو AI متحركة حقيقية: {made}/{total} مشهد"
+              elif mode == "mixed":
+                  txt = f"مقاطع AI متحركة لـ {made}/{total} مشهد، والباقي صور متحركة (Ken Burns) — السبب: {m.get('clips_reason') or 'جزئي'}"
+              else:
+                  txt = f"صور ثابتة متحركة (Ken Burns) — {total} مشهد. السبب: {m.get('clips_reason') or 'غير معروف'}"
+              lines.append(f"### {title}\n\n{txt}\n")
+          if not lines:
+              lines = ["لم يتم العثور على metadata.json — التشغيل لم ينتج فيديو."]
+          out = "\n\n".join(lines)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("## نتيجة الفيديو\n\n" + out + "\n")
+          print(out)
+          PYEOF
 
       - name: Disk report
         if: always()
