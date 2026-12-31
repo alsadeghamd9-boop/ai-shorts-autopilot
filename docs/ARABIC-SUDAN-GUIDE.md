@@ -60,11 +60,13 @@ channels:
    - الحصة المجانية: 10,000 neurons يومياً (حوالي 40-60 صورة).
    - بديل مجاني احتياطي إذا انتهت الحصة: worker آخر بحساب Cloudflare ثانٍ (نفس الخطوات) ويضاف رابطه في `image_providers`.
 
-### 4) إعداد المستودع (أقوم به بعد استلام التوكن والمفاتيح)
+### 4) إعداد المستودع وأسماء الأسرار
 1. رفع النسخة إلى `github.com/alsadeghamd9-boop/ai-shorts-autopilot` (مستودع عام، لأن دقائق Actions مجانية غير محدودة للعام).
-2. إضافة الأسرار في Settings → Secrets and variables → Actions:
-   - `CONFIG_YAML_B64`: نسخة config.yaml بعد وضع مفتاح Gemini ورابط Cloudflare (مُشفّرة base64).
-   - `GEMINI_KEYS_B64`: مفتاح Gemini نصاً base64 (اختياري للتناوب بين عدة مفاتيح).
+2. الأسرار المطلوبة في Settings → Secrets and variables → Actions (أو في Freebuff → Settings → Project settings → Secrets بنفس الأسماء):
+   - `GH_PAT`: توكن GitHub (لا يُشارك في المحادثة؛ يُلغى أي توكن نُشر).
+   - `GEMINI_API_KEY`: مفتاح Gemini المجاني (مطلوب للنص).
+   - `CLOUDFLARE_WORKER_URL`: رابط العامل كاملاً مع `?key=ACCESS_KEY` (اختياري؛ بدونه يعمل المصنع بصور خلفيات محلية مجانية).
+   - `CONFIG_YAML_B64`: اختياري — إن لم يُوجد يستخدم الـworkflow الملف `config.cloud.yaml` ثم يحقن المفاتيح أعلاه.
 3. Settings → Actions → General → Workflow permissions → Read and write.
 
 ### 5) تجربة كاملة بدون نشر
@@ -80,5 +82,6 @@ Repo → Actions → Auto Daily Video Upload → Run workflow:
 
 ## ملاحظات تشغيل
 - الصوت المجاني المستخدم Edge TTS لا يحتاج مفتاحاً.
+- عند غياب Cloudflare أو انتهاء حصته المجانية: `pipeline.image_fallback: true` يرسم خلفية سينمائية محلية مختلفة لكل مشهد بدل فشل الفيديو.
 - Kokoro لا يدعم العربية؛ لذلك القناة العربية تستخدم Edge TTS مباشرة.
 - إذا أضفت مواضيع عربية جديدة: ضعها في ورقة `Sudan Stories` داخل `topics.xlsx` بنفس الأعمدة (`#`, `topic`, `series_name`, `episode_no`, `priority`, `status`).
