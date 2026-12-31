@@ -90,11 +90,44 @@ _GENERIC_FALLBACKS = [
 ]
 
 
-def _make_fallback_image(width: int, height: int) -> bytes:
-    """Last-resort plain dark image if even fallback prompts are blocked."""
-    img = Image.new("RGB", (width, height), (18, 18, 28))
+def _make_fallback_image(width: int, height: int, scene_no: int = 0) -> bytes:
+    """Last-resort locally-made backdrop (no API key needed).
+
+    A dark cinematic vertical gradient with a soft accent glow, varied per scene
+    (hue + light position) so consecutive scenes never look identical. Used when
+    Cloudflare Workers AI is unconfigured/exhausted and pipeline.image_fallback
+    is true, or when every prompt is blocked.
+    """
+    from PIL import ImageDraw, ImageFilter
+    palettes = [
+        ((12, 20, 38), (196, 120, 40)),   # desert dusk
+        ((18, 16, 30), (80, 60, 160)),    # indigo night
+        ((10, 24, 26), (190, 150, 50)),   # nile teal + gold
+        ((26, 12, 14), (190, 70, 40)),    # ember red
+        ((16, 22, 18), (60, 150, 120)),   # emerald mist
+    ]
+    base, glow = palettes[abs(int(scene_no)) % len(palettes)]
+    img = Image.new("RGB", (width, height), base)
+    d = ImageDraw.Draw(img)
+    for y in range(height):
+        t = y / max(height - 1, 1)
+        col = tuple(int(base[i] * (0.75 + 0.5 * t)) for i in range(3))
+        d.line([(0, y), (width, y)], fill=col)
+    cx = int(width * (0.35 + 0.3 * ((abs(int(scene_no)) * 37) % 10) / 10))
+    cy = int(height * 0.28)
+    r = int(width * 0.30)
+    layer = Image.new("RGB", (width, height), (0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.ellipse([cx - r, cy - r, cx + r, cy + r], fill=glow)
+    layer = layer.filter(ImageFilter.GaussianBlur(r * 0.6))
+    from PIL import ImageChops
+    img = ImageChops.screen(img, layer)
+    # dark horizon silhouette
+    d = ImageDraw.Draw(img)
+    hy = int(height * 0.62)
+    d.rectangle([0, hy, width, height], fill=tuple(int(c * 0.35) for c in base))
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=85)
+    img.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
 
 
@@ -146,47 +179,58 @@ async def process_scene(
                 h = config["video"]["height"]
 
                 if not exc.likely_content_block:
-                    # ── Rate-limit exhaustion ──────────────────────────────────
-                    # 35 workers failed but NOT because of content policy.
-                    # This means all accounts are genuinely rate-limited right now.
-                    # Themed fallback won't help — it will hit the same rate limit.
-                    # Re-raise so the scene (and video) fails cleanly; pipeline
-                    # will mark the job failed and resume on the next run.
-                    logger.error(
-                        f"{tag} ALL providers exhausted due to RATE LIMITING — "
-                        f"no fallback attempted. Scene will fail and retry next run."
-                    )
-                    raise
-
-                # ── Content policy block ───────────────────────────────────────
-                # All 35 workers rejected the prompt (content filter, error 3030).
-                # The prompt itself is the problem — not the workers.
-                # Use channel-specific themed safe prompts instead.
-                logger.warning(
-                    f"{tag} CONTENT POLICY BLOCK detected — "
-                    f"switching to {channel_name or 'generic'} themed fallback prompts."
-                )
-                fallbacks = _CHANNEL_FALLBACKS.get(channel_name, _GENERIC_FALLBACKS)
-                image_bytes = None
-                for i, fallback_prompt in enumerate(fallbacks, 1):
-                    try:
-                        image_bytes = await image_gen.generate_image(
-                            title=paths.title,
-                            scene_no=scene_no,
-                            prompt=fallback_prompt,
-                            width=w,
-                            height=h,
-                        )
+                    # ── Rate-limit / unconfigured exhaustion ───────────────────
+                    # If the channel allows local fallback (free, no key), build
+                    # a styled placeholder backdrop so the video still finishes.
+                    # Otherwise re-raise and resume on the next run.
+                    if bool(config.get("pipeline", {}).get("image_fallback", False)):
                         logger.warning(
-                            f"{tag} using {channel_name or 'generic'} themed fallback #{i}"
+                            f"{tag} ALL image providers unavailable — "
+                            f"using local fallback backdrop (pipeline.image_fallback=true)"
                         )
-                        break
-                    except AllProvidersExhausted:
-                        continue
-                if image_bytes is None:
-                    # All channel fallbacks also blocked — absolute last resort
-                    image_bytes = _make_fallback_image(w, h)
-                    logger.warning(f"{tag} all fallback prompts blocked — using plain dark image")
+                        image_bytes = _make_fallback_image(w, h, scene_no)
+                    else:
+                        logger.error(
+                            f"{tag} ALL providers exhausted due to RATE LIMITING — "
+                            f"no fallback attempted. Scene will fail and retry next run."
+                        )
+                        raise
+
+                else:
+                    # ── Content policy block ───────────────────────────────────
+                    # All workers rejected the prompt (content filter, 3030).
+                    # The prompt itself is the problem — not the workers.
+                    # Use channel-specific themed safe prompts instead.
+                    logger.warning(
+                        f"{tag} CONTENT POLICY BLOCK detected — "
+                        f"switching to {channel_name or 'generic'} themed fallback prompts."
+                    )
+                    fallbacks = _CHANNEL_FALLBACKS.get(channel_name, _GENERIC_FALLBACKS)
+                    image_bytes = None
+                    for i, fallback_prompt in enumerate(fallbacks, 1):
+                        try:
+                            image_bytes = await image_gen.generate_image(
+                                title=paths.title,
+                                scene_no=scene_no,
+                                prompt=fallback_prompt,
+                                width=w,
+                                height=h,
+                            )
+                            logger.warning(
+                                f"{tag} using {channel_name or 'generic'} themed fallback #{i}"
+                            )
+                            break
+                        except AllProvidersExhausted:
+                            continue
+                    if image_bytes is None:
+                        if bool(config.get("pipeline", {}).get("image_fallback", False)):
+                            image_bytes = _make_fallback_image(w, h, scene_no)
+                            logger.warning(f"{tag} all fallback prompts blocked — using local backdrop")
+                        else:
+                            raise AllProvidersExhausted(
+                                f"All providers blocked for scene {scene_no}",
+                                likely_content_block=True,
+                            )
 
             ext = "jpg"
             image_path = paths.image_path(scene_no, ext)

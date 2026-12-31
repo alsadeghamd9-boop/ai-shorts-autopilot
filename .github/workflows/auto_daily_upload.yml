@@ -124,10 +124,14 @@ jobs:
         run: |
           set -euo pipefail
           restore() { if [ -n "${2:-}" ]; then printf '%s' "$2" | tr -d '\r\n' | base64 -d > "$1"; echo "restored $1"; fi; }
-          if [ -z "${CONFIG_YAML_B64:-}" ]; then
+          if [ -n "${CONFIG_YAML_B64:-}" ]; then
+            restore config.yaml                "$CONFIG_YAML_B64"
+          elif [ -f config.cloud.yaml ]; then
+            cp config.cloud.yaml config.yaml
+            echo "using config.cloud.yaml (no CONFIG_YAML_B64 set)"
+          else
             echo "::error::CONFIG_YAML_B64 secret is missing — see docs/06-github-secrets.md"; exit 1
           fi
-          restore config.yaml                  "$CONFIG_YAML_B64"
           restore gemini_keys.txt              "${GEMINI_KEYS_B64:-}"
           restore google_service_account.json  "${GOOGLE_SA_B64:-}"
           restore client_secrets.json          "${YT_CLIENT_SECRETS_B64:-}"
@@ -141,6 +145,9 @@ jobs:
       # Public repo = public logs. GitHub only masks whole secret values, not the
       # keys *inside* config.yaml, so register every sensitive value as a mask.
       - name: Mask sensitive values in logs
+        env:
+          GEMINI_API_KEY:        ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
         run: |
           python - <<'PYEOF'
           import re, yaml, pathlib
@@ -161,12 +168,32 @@ jobs:
 
       # ── 4. Point config at cloud paths ───────────────────────────────────────
       - name: Patch config.yaml for the cloud runner
+        env:
+          GEMINI_API_KEY:        ${{ secrets.GEMINI_API_KEY }}
+          CLOUDFLARE_WORKER_URL: ${{ secrets.CLOUDFLARE_WORKER_URL }}
         run: |
           rm -rf /tmp/video_output && mkdir -p /tmp/video_output
           python - <<'PYEOF'
-          import yaml
+          import os, yaml
           with open("config.yaml", encoding="utf-8") as f:
               cfg = yaml.safe_load(f)
+          gkey = (os.environ.get("GEMINI_API_KEY") or "").strip()
+          if gkey:
+              cfg.setdefault("gemini", {})["api_key"] = gkey
+              with open("gemini_keys.txt", "w", encoding="utf-8") as kf:
+                  kf.write(gkey + "\n")
+              print("Gemini key injected from GEMINI_API_KEY secret.")
+          wurl = (os.environ.get("CLOUDFLARE_WORKER_URL") or "").strip()
+          if wurl:
+              cfg["image_providers"] = [wurl]
+              print("Cloudflare worker URL injected from CLOUDFLARE_WORKER_URL secret.")
+          else:
+              cfg["image_providers"] = [
+                  u for u in (cfg.get("image_providers") or [])
+                  if "YOUR-SUBDOMAIN" not in str(u) and "YOUR_ACCESS_KEY" not in str(u)
+              ] or ["http://127.0.0.1:9/unconfigured"]
+              cfg.setdefault("pipeline", {})["image_fallback"] = True
+              print("No CLOUDFLARE_WORKER_URL — pipeline.image_fallback enabled (local placeholders).")
           p = cfg.setdefault("pipeline", {})
           p["output_root"] = "/tmp/video_output"
           p["music_dir"]   = "assets/music"
@@ -196,6 +223,7 @@ jobs:
       # ── 5. Run the pipeline ──────────────────────────────────────────────────
       - name: Run daily pipeline
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           # LLM keys referenced from config.yaml via `api_key_env:` (all optional)
           ANTHROPIC_API_KEY:  ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY:     ${{ secrets.OPENAI_API_KEY }}
